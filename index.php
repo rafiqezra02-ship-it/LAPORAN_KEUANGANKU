@@ -9,6 +9,10 @@ $errors = [];
 $editData = null;
 $filterFrom = $_GET['from'] ?? '';
 $filterTo = $_GET['to'] ?? '';
+$userId = getUserId();
+$username = getUsername();
+$role = getRole();
+$isAdmin = isAdmin();
 
 if (isset($_SESSION['message'])) {
     $message = $_SESSION['message'];
@@ -20,6 +24,7 @@ function sanitize($value)
     return htmlspecialchars(trim($value), ENT_QUOTES, 'UTF-8');
 }
 
+// Handle POST request (INSERT/UPDATE transaksi)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id = isset($_POST['id']) ? intval($_POST['id']) : 0;
     $tipe = $_POST['tipe'] ?? '';
@@ -42,67 +47,117 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($errors)) {
         if ($id > 0) {
-            $stmt = $mysqli->prepare('UPDATE transaksi SET tipe = ?, tanggal = ?, jumlah = ?, keterangan = ? WHERE id = ?');
-            $stmt->bind_param('ssdsi', $tipe, $tanggal, $jumlah, $keterangan, $id);
-            $success = $stmt->execute();
+            // UPDATE - Check if user owns this transaction or is admin
+            $stmt = $mysqli->prepare('SELECT user_id FROM transaksi WHERE id = ? LIMIT 1');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            $result = $stmt->get_result();
+            $transaction = $result->fetch_assoc();
             $stmt->close();
-            $_SESSION['message'] = $success ? 'Transaksi berhasil diperbarui.' : 'Gagal memperbarui transaksi.';
+
+            if (!$transaction) {
+                $errors[] = 'Transaksi tidak ditemukan.';
+            } elseif ($transaction['user_id'] != $userId && !$isAdmin) {
+                $errors[] = 'Anda tidak memiliki akses untuk mengubah transaksi ini.';
+            } else {
+                // Safe to update
+                $stmt = $mysqli->prepare('UPDATE transaksi SET tipe = ?, tanggal = ?, jumlah = ?, keterangan = ? WHERE id = ?');
+                $stmt->bind_param('ssdsi', $tipe, $tanggal, $jumlah, $keterangan, $id);
+                $success = $stmt->execute();
+                $stmt->close();
+                $_SESSION['message'] = $success ? 'Transaksi berhasil diperbarui.' : 'Gagal memperbarui transaksi.';
+            }
         } else {
-            $stmt = $mysqli->prepare('INSERT INTO transaksi (tipe, tanggal, jumlah, keterangan) VALUES (?, ?, ?, ?)');
-            $stmt->bind_param('ssds', $tipe, $tanggal, $jumlah, $keterangan);
+            // INSERT - Set user_id
+            $stmt = $mysqli->prepare('INSERT INTO transaksi (user_id, tipe, tanggal, jumlah, keterangan) VALUES (?, ?, ?, ?, ?)');
+            $stmt->bind_param('issds', $userId, $tipe, $tanggal, $jumlah, $keterangan);
             $success = $stmt->execute();
             $stmt->close();
             $_SESSION['message'] = $success ? 'Transaksi berhasil disimpan.' : 'Gagal menyimpan transaksi.';
         }
 
-        header('Location: index.php');
-        exit;
+        if (empty($errors)) {
+            header('Location: index.php');
+            exit;
+        }
     }
 }
 
+// Handle GET request (DELETE/EDIT)
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action'])) {
     $action = $_GET['action'];
     $id = isset($_GET['id']) ? intval($_GET['id']) : 0;
 
     if ($action === 'delete' && $id > 0) {
-        $stmt = $mysqli->prepare('DELETE FROM transaksi WHERE id = ?');
+        // Check ownership before delete
+        $stmt = $mysqli->prepare('SELECT user_id FROM transaksi WHERE id = ? LIMIT 1');
         $stmt->bind_param('i', $id);
-        $success = $stmt->execute();
+        $stmt->execute();
+        $result = $stmt->get_result();
+        $transaction = $result->fetch_assoc();
         $stmt->close();
-        $_SESSION['message'] = $success ? 'Transaksi berhasil dihapus.' : 'Gagal menghapus transaksi.';
+
+        if (!$transaction) {
+            $_SESSION['message'] = 'Transaksi tidak ditemukan.';
+        } elseif ($transaction['user_id'] != $userId && !$isAdmin) {
+            $_SESSION['message'] = 'Anda tidak memiliki akses untuk menghapus transaksi ini.';
+        } else {
+            $stmt = $mysqli->prepare('DELETE FROM transaksi WHERE id = ?');
+            $stmt->bind_param('i', $id);
+            $success = $stmt->execute();
+            $stmt->close();
+            $_SESSION['message'] = $success ? 'Transaksi berhasil dihapus.' : 'Gagal menghapus transaksi.';
+        }
+
         header('Location: index.php');
         exit;
     }
 
     if ($action === 'edit' && $id > 0) {
-        $stmt = $mysqli->prepare('SELECT id, tipe, tanggal, jumlah, keterangan FROM transaksi WHERE id = ? LIMIT 1');
+        $stmt = $mysqli->prepare('SELECT id, user_id, tipe, tanggal, jumlah, keterangan FROM transaksi WHERE id = ? LIMIT 1');
         $stmt->bind_param('i', $id);
         $stmt->execute();
         $result = $stmt->get_result();
         $editData = $result->fetch_assoc();
         $stmt->close();
+
+        // Check ownership
+        if ($editData && $editData['user_id'] != $userId && !$isAdmin) {
+            $_SESSION['message'] = 'Anda tidak memiliki akses untuk mengubah transaksi ini.';
+            header('Location: index.php');
+            exit;
+        }
     }
 }
 
+// Build WHERE clause based on user role and filters
 $where = [];
 $params = [];
 $types = '';
+
+// Filter by user_id jika bukan admin
+if (!$isAdmin) {
+    $where[] = 'transaksi.user_id = ?';
+    $params[] = $userId;
+    $types .= 'i';
+}
+
 if ($filterFrom !== '') {
-    $where[] = 'tanggal >= ?';
+    $where[] = 'transaksi.tanggal >= ?';
     $params[] = $filterFrom;
     $types .= 's';
 }
 if ($filterTo !== '') {
-    $where[] = 'tanggal <= ?';
+    $where[] = 'transaksi.tanggal <= ?';
     $params[] = $filterTo;
     $types .= 's';
 }
 
-$sql = 'SELECT id, tipe, tanggal, jumlah, keterangan FROM transaksi';
+$sql = 'SELECT transaksi.id, transaksi.user_id, transaksi.tipe, transaksi.tanggal, transaksi.jumlah, transaksi.keterangan, users.username FROM transaksi JOIN users ON transaksi.user_id = users.id';
 if (!empty($where)) {
     $sql .= ' WHERE ' . implode(' AND ', $where);
 }
-$sql .= ' ORDER BY tanggal DESC, id DESC';
+$sql .= ' ORDER BY transaksi.tanggal DESC, transaksi.id DESC';
 
 $stmt = $mysqli->prepare($sql);
 if ($stmt === false) {
@@ -116,6 +171,7 @@ $result = $stmt->get_result();
 $transactions = $result->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
 
+// Calculate totals
 $totals = ['pemasukan' => 0.00, 'pengeluaran' => 0.00];
 foreach ($transactions as $row) {
     if ($row['tipe'] === 'pemasukan') {
@@ -142,7 +198,7 @@ $saldo = $totals['pemasukan'] - $totals['pengeluaran'];
                 <p>Kelola pemasukan dan pengeluaran pribadi Anda.</p>
             </div>
             <div class="nav-actions">
-                <span class="user-badge">Hi, <?= htmlspecialchars($_SESSION['user']) ?></span>
+                <span class="user-badge">Hi, <?= htmlspecialchars($username) ?> (<?= htmlspecialchars($role) ?>)</span>
                 <a href="logout.php" class="btn btn-secondary">Logout</a>
             </div>
         </header>

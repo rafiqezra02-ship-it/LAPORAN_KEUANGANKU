@@ -37,6 +37,9 @@
             <thead>
                 <tr>
                     <th>Tanggal</th>
+                    <?php if ($isAdmin): ?>
+                        <th>User</th>
+                    <?php endif; ?>
                     <th>Tipe</th>
                     <th>Jumlah</th>
                     <th>Keterangan</th>
@@ -46,12 +49,15 @@
             <tbody>
                 <?php if (empty($transactions)): ?>
                     <tr>
-                        <td colspan="5" class="text-center">Belum ada transaksi.</td>
+                        <td colspan="<?= $isAdmin ? 6 : 5 ?>" class="text-center">Belum ada transaksi.</td>
                     </tr>
                 <?php else: ?>
                     <?php foreach ($transactions as $row): ?>
                         <tr>
                             <td><?= sanitize($row['tanggal']) ?></td>
+                            <?php if ($isAdmin): ?>
+                                <td><?= sanitize($row['username']) ?></td>
+                            <?php endif; ?>
                             <td class="type-<?= sanitize($row['tipe']) ?>"><?= $row['tipe'] === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran' ?></td>
                             <td>Rp<?= number_format($row['jumlah'], 2, ',', '.') ?></td>
                             <td><?= sanitize($row['keterangan']) ?></td>

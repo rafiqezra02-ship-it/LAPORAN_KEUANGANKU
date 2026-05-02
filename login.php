@@ -2,6 +2,7 @@
 session_start();
 require_once __DIR__ . '/config/auth.php';
 
+// Redirect ke index jika sudah login
 if (isLoggedIn()) {
     header('Location: index.php');
     exit;
@@ -12,14 +13,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
     $password = trim($_POST['password'] ?? '');
 
-    if ($username === '' || $password === '') {
-        $error = 'Username dan password harus diisi.';
-    } elseif (checkCredentials($username, $password)) {
-        $_SESSION['user'] = $username;
+    $result = login($username, $password);
+    
+    if ($result['success']) {
         header('Location: index.php');
         exit;
     } else {
-        $error = 'Username atau password salah.';
+        $error = $result['message'];
     }
 }
 ?>
@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="auth-shell">
         <div class="auth-card">
             <h1>Masuk</h1>
-            <p>Gunakan akun admin untuk mengakses aplikasi.</p>
+            <p>Masuk dengan akun Anda untuk mengakses aplikasi.</p>
 
             <?php if ($error): ?>
                 <div class="alert alert-error"><?= htmlspecialchars($error) ?></div>
@@ -50,6 +50,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 <button type="submit" class="btn btn-primary">Login</button>
             </form>
+
+            <div style="margin-top: 20px; padding: 15px; background: #f0f0f0; border-radius: 5px; font-size: 12px;">
+                <p><strong>Demo Account:</strong></p>
+                <p>Admin - Username: <code>admin</code>, Password: <code>admin123</code></p>
+                <p>User - Username: <code>user1</code>, Password: <code>user123</code></p>
+            </div>
         </div>
     </div>
 </body>
